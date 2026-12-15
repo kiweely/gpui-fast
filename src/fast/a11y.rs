@@ -34,7 +34,10 @@
 //! hitboxes are.
 
 use crate::{
-    Bounds, FocusId, PaintIndex, Pixels, Point, PrepaintStateIndex, Window,
+    App, Bounds, ClickEvent, FocusId, KeyboardClickEvent, PaintIndex, Pixels, Point,
+    PrepaintStateIndex, Window,
+    elements::ClickListener,
+    point,
     window::a11y::{A11y, A11yActionListener, A11yNodeBuilder, A11ySubtreeBuilder},
 };
 use accesskit::{Action, NodeId};
@@ -612,5 +615,86 @@ impl CapturedAt {
             .to_zoned_datetime(time_zone)
             .strftime("%Y-%m-%dT%H:%M:%S%.3f%:z")
             .to_string()
+    }
+}
+
+/// Where a synthesized click on an accessibility node lands.
+pub(crate) enum ClickTarget {
+    /// A point of the node that hit testing reaches.
+    At(Point<Pixels>),
+    /// The node is scrolled out of view: no point of it is in the window.
+    ScrolledOut(Bounds<Pixels>),
+    /// The node is in view with something drawn over it, or is gone.
+    Unreachable,
+}
+
+/// A node's bounds include its scroll offset but not the clipping of the
+/// scroll containers around it, so its centre can lie outside the window
+/// or under another element (a header above the scrolled list). When the
+/// node's element has its own hitbox, the click goes to the first point of
+/// its visible part (centre first, then a 3x3 grid) where hit testing
+/// reaches that hitbox (gpui-kit#3658, gpui-fast#189).
+pub(crate) fn click_target(window: &Window, node: NodeId) -> ClickTarget {
+    let Some(bounds) = window.a11y.node_bounds.get(&node).copied() else {
+        return ClickTarget::Unreachable;
+    };
+    let viewport = Bounds::new(Point::default(), window.viewport_size());
+    let frame = &window.rendered_frame;
+    let Some(hitbox) = frame
+        .hitboxes
+        .iter()
+        .rev()
+        .find(|hitbox| hitbox.bounds == bounds)
+    else {
+        // Without a hitbox of its own the node has no target to check
+        // against: keep clicking its centre, but only inside the window.
+        let center = bounds.center();
+        return if viewport.contains(&center) {
+            ClickTarget::At(center)
+        } else {
+            ClickTarget::ScrolledOut(bounds)
+        };
+    };
+    let visible = bounds
+        .intersect(&hitbox.content_mask.bounds)
+        .intersect(&viewport);
+    if visible.size.width <= Pixels::ZERO || visible.size.height <= Pixels::ZERO {
+        return ClickTarget::ScrolledOut(bounds);
+    }
+    let fractions: [f32; 3] = [0.5, 1. / 6., 5. / 6.];
+    fractions
+        .iter()
+        .flat_map(|y| fractions.iter().map(move |x| (*x, *y)))
+        .map(|(x, y)| {
+            point(
+                visible.origin.x + visible.size.width * x,
+                visible.origin.y + visible.size.height * y,
+            )
+        })
+        .find(|position| {
+            let hit_test = frame.hit_test(*position);
+            hit_test.ids[..hit_test.hover_hitbox_count].contains(&hitbox.id)
+        })
+        .map_or(ClickTarget::Unreachable, ClickTarget::At)
+}
+
+/// Presses an element that has click listeners for assistive technology. In
+/// view it gets a real click. Scrolled out of view there is no point to click,
+/// so its listeners run as they do for Enter on a focused element: VoiceOver
+/// and UI Automation list and press such a control like any other, and a web
+/// page or native control answers them the same way.
+pub(crate) fn press(window: &mut Window, node: NodeId, listeners: &[ClickListener], cx: &mut App) {
+    match click_target(window, node) {
+        ClickTarget::At(position) => window.click_at(position, cx),
+        ClickTarget::ScrolledOut(bounds) => {
+            let event = ClickEvent::Keyboard(KeyboardClickEvent {
+                bounds,
+                ..Default::default()
+            });
+            for listener in listeners {
+                listener(&event, window, cx);
+            }
+        }
+        ClickTarget::Unreachable => {}
     }
 }

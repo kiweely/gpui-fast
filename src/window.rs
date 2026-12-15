@@ -7666,23 +7666,10 @@ impl Window {
         // Fall back to built-in action handling.
         match request.action {
             accesskit::Action::Click => {
-                if let Some(bounds) = self.a11y.node_bounds.get(&request.target_node).copied() {
-                    let center = bounds.center();
-                    let mouse_down = PlatformInput::MouseDown(crate::MouseDownEvent {
-                        button: MouseButton::Left,
-                        position: center,
-                        modifiers: Modifiers::default(),
-                        click_count: 1,
-                        first_mouse: false,
-                    });
-                    let mouse_up = PlatformInput::MouseUp(MouseUpEvent {
-                        button: MouseButton::Left,
-                        position: center,
-                        modifiers: Modifiers::default(),
-                        click_count: 1,
-                    });
-                    self.dispatch_event(mouse_down, cx);
-                    self.dispatch_event(mouse_up, cx);
+                if let crate::fast::a11y::ClickTarget::At(position) =
+                    crate::fast::a11y::click_target(self, request.target_node)
+                {
+                    self.click_at(position, cx);
                 }
             }
             accesskit::Action::Focus => {
@@ -7703,6 +7690,25 @@ impl Window {
                 );
             }
         }
+    }
+
+    /// Presses and releases the left mouse button at `position`.
+    pub(crate) fn click_at(&mut self, position: Point<Pixels>, cx: &mut App) {
+        let mouse_down = PlatformInput::MouseDown(crate::MouseDownEvent {
+            button: MouseButton::Left,
+            position,
+            modifiers: Modifiers::default(),
+            click_count: 1,
+            first_mouse: false,
+        });
+        let mouse_up = PlatformInput::MouseUp(MouseUpEvent {
+            button: MouseButton::Left,
+            position,
+            modifiers: Modifiers::default(),
+            click_count: 1,
+        });
+        self.dispatch_event(mouse_down, cx);
+        self.dispatch_event(mouse_up, cx);
     }
 
     /// Toggles the inspector mode on this window.

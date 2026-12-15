@@ -2716,6 +2716,28 @@ impl Interactivity {
                                                 );
                                             }
 
+                                            if window.a11y.is_active()
+                                                && !self.click_listeners.is_empty()
+                                                && let Some(global_id) = global_id
+                                                && !self.a11y_action_listeners.iter().any(
+                                                    |(action, _)| {
+                                                        *action == accesskit::Action::Click
+                                                    },
+                                                )
+                                            {
+                                                let node_id = global_id.accesskit_node_id();
+                                                let listeners = self.click_listeners.clone();
+                                                window.on_a11y_action(
+                                                    node_id,
+                                                    accesskit::Action::Click,
+                                                    move |_, window, cx| {
+                                                        crate::fast::a11y::press(
+                                                            window, node_id, &listeners, cx,
+                                                        )
+                                                    },
+                                                );
+                                            }
+
                                             self.paint_mouse_listeners(
                                                 hitbox,
                                                 element_state.as_mut(),
