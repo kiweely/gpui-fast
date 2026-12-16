@@ -28,3 +28,8 @@ No other platform, renderer, layout or core behavior is changed.
 
 Consumer failure and real-app evidence:
 https://github.com/hesong12/kiweely/issues/5152
+
+## render_to_image outside test-support
+
+`render_to_image` (and, on this platform, the code it calls) is compiled without the `test-support` feature, so an
+application can draw a window that is never shown into an image. Every other `test-support` item is unchanged.
