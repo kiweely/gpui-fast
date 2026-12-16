@@ -22,6 +22,8 @@ The window answers the application's focused-element question with its content v
 
 A window GPUI has dropped no longer keeps its frame callback while its native window waits to be closed: that callback asked for a frame no link could deliver and damaged the view again on every `displayLayer:`, which kept the main thread in the draw loop, so a quit that had closed the window never ended the app (https://github.com/hesong12/kiweely/issues/6932).
 
+A frame request to a running link that has delivered nothing for 100 ms damages the view too. The display of a virtual machine can stop its vsync for many seconds; the request then waited on it, and the window kept showing what it had last drawn (3 of 120 updates lost in one such stretch, none on a physical display).
+
 No other platform, renderer, layout or core behavior is changed.
 
 Consumer failure and real-app evidence:

@@ -313,19 +313,26 @@ pub struct MetalFrames {
     native_draw: Cell<bool>,
     /// Whether GPUI asked for a frame while `displayLayer:` drew.
     asked_during_native_draw: Cell<bool>,
+    /// When the link last delivered an update, or was last attached or resumed.
+    delivered_at: Cell<Option<Instant>>,
 }
+
+/// A running link delivers an update every vsync, 8 to 16 ms apart. One silent for longer than this has stalled.
+const STALLED_AFTER: Duration = Duration::from_millis(100);
 
 impl MetalFrames {
     pub fn replace(&self, source: Option<MetalFrameSource>) {
         *self.source.borrow_mut() = source;
         // A new link starts unpaused.
         self.paused.set(false);
+        self.delivered_at.set(Some(Instant::now()));
     }
 
     pub(crate) fn set_paused(&self, paused: bool) {
         crate::fast::display_link_lifecycle::set_metal_frames_paused(&self.source, paused);
         // A link paused for a hidden window needs damage to wake, as one `end_frame` paused does.
         self.paused.set(paused);
+        self.delivered_at.set(Some(Instant::now()));
     }
 
     pub fn is_attached(&self) -> bool {
@@ -339,7 +346,9 @@ impl MetalFrames {
     /// and builds a new link afterwards: done for every scroll or animation frame, that took the window off the
     /// display's pacing and made scrolling stutter. Only a paused link on an idle compositor
     /// (https://github.com/hesong12/kiweely/issues/5152) and a window with no link at all
-    /// (https://github.com/hesong12/kiweely/issues/5712) need the damage. A request made while `displayLayer:`
+    /// (https://github.com/hesong12/kiweely/issues/5712) need the damage, and a link that runs but has stopped
+    /// delivering: a virtual machine's display can go without a vsync for many seconds, and the window then kept
+    /// showing what it had last drawn. A request made while `displayLayer:`
     /// draws is answered by the link it attaches afterwards (see `end_native_draw`).
     pub fn wake(&self) -> bool {
         self.woken.set(true);
@@ -351,13 +360,20 @@ impl MetalFrames {
             Ok(source) => match source.as_ref() {
                 Some(source) => {
                     source.set_paused(false);
-                    self.paused.replace(false)
+                    let stalled = self.stalled(Instant::now());
+                    self.paused.replace(false) || stalled
                 }
                 None => true,
             },
             // A source being replaced starts unpaused, so it delivers the frame.
             Err(_) => false,
         }
+    }
+
+    fn stalled(&self, now: Instant) -> bool {
+        self.delivered_at
+            .get()
+            .is_some_and(|at| now.saturating_duration_since(at) > STALLED_AFTER)
     }
 
     /// `displayLayer:` is about to draw with the link detached.
@@ -375,6 +391,7 @@ impl MetalFrames {
 
     pub fn begin_frame(&self) {
         self.woken.set(false);
+        self.delivered_at.set(Some(Instant::now()));
     }
 
     pub fn debug_state(&self) -> serde_json::Value {
@@ -659,6 +676,15 @@ mod tests {
     use super::*;
     use objc2::AnyThread;
     use objc2_quartz_core::CAMetalDisplayLink;
+
+    #[test]
+    fn a_link_silent_for_longer_than_a_few_vsyncs_has_stalled() {
+        let frames = MetalFrames::default();
+        frames.begin_frame();
+        let delivered = frames.delivered_at.get().unwrap();
+        assert!(!frames.stalled(delivered + Duration::from_millis(17)));
+        assert!(frames.stalled(delivered + STALLED_AFTER + Duration::from_millis(1)));
+    }
 
     #[test]
     fn metal_frames_pause_only_when_gpui_neither_draws_nor_asks_again() {
