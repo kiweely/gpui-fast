@@ -13,3 +13,8 @@ pressed instead.
   this case doing nothing.
 
 Drop the first part when the consumer moves past 0.1.19.
+
+## render_to_image outside test-support
+
+`render_to_image` (and, on this platform, the code it calls) is compiled without the `test-support` feature, so an
+application can draw a window that is never shown into an image. Every other `test-support` item is unchanged.
