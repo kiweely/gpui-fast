@@ -24,6 +24,8 @@ A window GPUI has dropped no longer keeps its frame callback while its native wi
 
 A frame request left to a running link damages the view if no frame has come 100 ms later. The display of a virtual machine can stop its vsync for many seconds while its link still counts as running; the window then kept showing what it had last drawn (14 of 400 updates lost in three such stretches, none on a physical display).
 
+A window appearance with a name the macOS port does not know is logged, not printed: printing to the standard output of an app whose launching shell has closed it panics the process (https://github.com/hesong12/kiweely/issues/8162).
+
 No other platform, renderer, layout or core behavior is changed.
 
 Consumer failure and real-app evidence:
